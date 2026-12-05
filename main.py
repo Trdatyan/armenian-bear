@@ -48,13 +48,14 @@ def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> byt
         "Ocp-Apim-Subscription-Key": AZURE_KEY,
         "Content-Type": "application/ssml+xml",
         "X-Microsoft-OutputFormat": "audio-16khz-32kbitrate-mono-mp3",
-
         "User-Agent": "ArmenianBearServer"
     }
     safe_text = html.escape(text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
     r = requests.post(url, headers=headers, data=ssml.encode("utf-8"), timeout=30)
     r.raise_for_status()
+    if not r.content:
+        raise RuntimeError("Azure вернул пустой аудиофайл (проверьте ключ и регион в Azure)")
     return r.content
 
 @app.get("/", response_class=HTMLResponse)
@@ -173,8 +174,8 @@ def handle_text(
 ):
     try:
         reply = ask_bear_brain(text)
-        wav_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
-        return Response(content=wav_bytes, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
+        audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
+        return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-Bear-Reply": quote(reply)})
     except Exception as e:
         return Response(content=str(e), status_code=500)
 
@@ -191,10 +192,10 @@ async def handle_voice(
         if not user_text:
             user_text = "Բարև"
         reply = ask_bear_brain(user_text)
-        wav_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
+        audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
         return Response(
-            content=wav_bytes,
-            media_type="audio/wav",
+            content=audio_bytes,
+            media_type="audio/mpeg",
             headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(reply)}
         )
     except Exception as e:
