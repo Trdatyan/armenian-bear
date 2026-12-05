@@ -1,6 +1,7 @@
 import os
 import html
 import httpx
+from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, Response
 from google import genai
@@ -8,10 +9,10 @@ from google.genai import types
 
 app = FastAPI()
 
-GROQ_KEY = os.getenv("GROQ_API_KEY", "")
-GEMINI_KEY = os.getenv("GEMINI_API_KEY", "")
-AZURE_KEY = os.getenv("AZURE_SPEECH_KEY", "")
-AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral")
+GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+AZURE_KEY = os.getenv("AZURE_SPEECH_KEY", "").strip()
+AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").strip()
 
 client = genai.Client(api_key=GEMINI_KEY)
 
@@ -52,11 +53,7 @@ async def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) 
         "User-Agent": "ArmenianBearServer"
     }
     safe_text = html.escape(text)
-    ssml = f"""<speak version='1.0' xml:lang='hy-AM'>
-        <voice name='{voice}'>
-            <prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody>
-        </voice>
-    </speak>"""
+    ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
     async with httpx.AsyncClient(timeout=30.0) as http:
         r = await http.post(url, headers=headers, content=ssml.encode("utf-8"))
         r.raise_for_status()
@@ -64,106 +61,110 @@ async def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) 
 
 @app.get("/", response_class=HTMLResponse)
 async def test_page():
-    return """
-    <!DOCTYPE html>
-    <html lang="ru">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Пульт Армянского Медвежонка</title>
-        <style>
-            body { font-family: sans-serif; max-width: 560px; margin: 30px auto; padding: 15px; background: #fdf6ec; color: #333; }
-            .card { background: white; padding: 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
-            h2 { margin-top: 0; color: #8b5a2b; }
-            label { display: block; margin-top: 12px; font-weight: bold; font-size: 14px; }
-            select, input, textarea, button { width: 100%; padding: 10px; margin-top: 6px; border-radius: 8px; border: 1px solid #ccc; box-sizing: border-box; font-size: 15px; }
-            button { background: #d97706; color: white; border: none; font-weight: bold; cursor: pointer; margin-top: 15px; }
-            button:hover { background: #b45309; }
-            .rec-btn { background: #059669; }
-            .rec-btn.recording { background: #dc2626; }
-            audio { width: 100%; margin-top: 15px; }
-            .log { background: #f3f4f6; padding: 10px; border-radius: 8px; margin-top: 15px; font-size: 14px; white-space: pre-wrap; }
-        </style>
-    </head>
-    <body>
-        <div class="card">
-            <h2>🧸 Тест голоса медвежонка</h2>
-            <label>Голос Azure (Армянский):</label>
-            <select id="voice">
-                <option value="hy-AM-AnahitNeural">Anahit (мягкий женский / детский)</option>
-                <option value="hy-AM-HaykNeural">Hayk (добрый мужской / мультяшный)</option>
-            </select>
-
-            <label>Высота голоса (Pitch): <span id="pitchVal">+18%</span></label>
-            <input type="range" id="pitch" min="-20" max="40" value="18" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
-
-            <label>Скорость речи (Rate): <span id="rateVal">-5%</span></label>
-            <input type="range" id="rate" min="-30" max="30" value="-5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
-
-            <label>Написать медвежонку по-армянски (или нажать ниже и сказать в микрофон):</label>
-            <textarea id="textInput" rows="2" placeholder="Բարև արջուկ, մի փոքրիկ հեքիաթ պատմիր..."></textarea>
-            <button onclick="sendText()">💬 Отправить текст и послушать</button>
-
-            <button id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
-
-            <audio id="player" controls autoplay></audio>
-            <div id="log" class="log">Готов к проверке...</div>
-        </div>
-
-        <script>
-            let mediaRecorder, chunks = [];
-            function getParams() {
-                const v = document.getElementById('voice').value;
-                const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + '%';
-                const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
-                return {v, p, r};
-            }
-            async function sendText() {
-                const txt = document.getElementById('textInput').value.trim();
-                if (!txt) return;
-                const {v, p, r} = getParams();
-                document.getElementById('log').innerText = 'Медвежонок думает...';
-                const fd = new FormData();
-                fd.append('text', txt); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
-                const res = await fetch('/test_text', {method: 'POST', body: fd});
-                const answerText = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
-                document.getElementById('log').innerText = '🧸 Ответ мишки:\\n' + answerText;
-                const blob = await res.blob();
-                document.getElementById('player').src = URL.createObjectURL(blob);
-            }
-            async function toggleRecord() {
-                const btn = document.getElementById('recBtn');
-                if (!mediaRecorder || mediaRecorder.state === 'inactive') {
-                    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
-                    mediaRecorder = new MediaRecorder(stream);
-                    chunks = [];
-                    mediaRecorder.ondataavailable = e => chunks.push(e.data);
-                    mediaRecorder.onstop = async () => {
-                        const blob = new Blob(chunks, {type: 'audio/webm'});
-                        const {v, p, r} = getParams();
-                        document.getElementById('log').innerText = 'Слушаю и думаю...';
-                        const fd = new FormData();
-                        fd.append('file', blob, 'voice.webm'); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
-                        const res = await fetch('/ask', {method: 'POST', body: fd});
-                        const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
-                        const reply = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
-                        document.getElementById('log').innerText = '🗣 Вы сказали: ' + heard + '\\n\\n🧸 Ответ мишки:\\n' + reply;
-                        const audioBlob = await res.blob();
-                        document.getElementById('player').src = URL.createObjectURL(audioBlob);
-                    };
-                    mediaRecorder.start();
-                    btn.innerText = '⏹ Остановить и отправить';
-                    btn.classList.add('recording');
-                } else {
-                    mediaRecorder.stop();
-                    btn.innerText = '🎤 Нажать и сказать в микрофон';
-                    btn.classList.remove('recording');
-                }
-            }
-        </script>
-    </body>
-    </html>
-    """
+    return """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Пульт Армянского Медвежонка</title>
+<style>
+body { font-family: sans-serif; max-width: 560px; margin: 30px auto; padding: 15px; background: #fdf6ec; color: #333; }
+.card { background: white; padding: 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
+h2 { margin-top: 0; color: #8b5a2b; }
+label { display: block; margin-top: 12px; font-weight: bold; font-size: 14px; }
+select, input, textarea, button { width: 100%; padding: 10px; margin-top: 6px; border-radius: 8px; border: 1px solid #ccc; box-sizing: border-box; font-size: 15px; }
+button { background: #d97706; color: white; border: none; font-weight: bold; cursor: pointer; margin-top: 15px; }
+button:hover { background: #b45309; }
+.rec-btn { background: #059669; }
+.rec-btn.recording { background: #dc2626; }
+audio { width: 100%; margin-top: 15px; }
+.log { background: #f3f4f6; padding: 10px; border-radius: 8px; margin-top: 15px; font-size: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="card">
+<h2>🧸 Тест голоса медвежонка</h2>
+<label>Голос Azure (Армянский):</label>
+<select id="voice">
+<option value="hy-AM-AnahitNeural">Anahit (мягкий женский / детский)</option>
+<option value="hy-AM-HaykNeural">Hayk (добрый мужской / мультяшный)</option>
+</select>
+<label>Высота голоса (Pitch): <span id="pitchVal">+18%</span></label>
+<input type="range" id="pitch" min="-20" max="40" value="18" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+<label>Скорость речи (Rate): <span id="rateVal">-5%</span></label>
+<input type="range" id="rate" min="-30" max="30" value="-5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+<label>Написать медвежонку по-армянски:</label>
+<textarea id="textInput" rows="2" placeholder="Բարև արջուկ, մի փոքրիկ հեքիաթ պատմիր..."></textarea>
+<button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
+<button type="button" id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
+<audio id="player" controls autoplay></audio>
+<div id="log" class="log">Готов к проверке...</div>
+</div>
+<script>
+let mediaRecorder, chunks = [];
+function getParams() {
+  const v = document.getElementById('voice').value;
+  const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + '%';
+  const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
+  return {v, p, r};
+}
+async function sendText() {
+  const log = document.getElementById('log');
+  const txt = document.getElementById('textInput').value.trim();
+  if (!txt) { log.innerText = '⚠️ Сначала впишите текст в поле выше!'; return; }
+  const {v, p, r} = getParams();
+  log.innerText = 'Медвежонок думает...';
+  try {
+    const fd = new FormData();
+    fd.append('text', txt); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+    const res = await fetch('/test_text', {method: 'POST', body: fd});
+    if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
+    const answerText = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
+    log.innerText = '🧸 Ответ мишки: ' + answerText;
+    const blob = await res.blob();
+    const player = document.getElementById('player');
+    player.src = URL.createObjectURL(blob);
+    player.play();
+  } catch (e) { log.innerText = '❌ Ошибка: ' + e.message; }
+}
+async function toggleRecord() {
+  const log = document.getElementById('log');
+  const btn = document.getElementById('recBtn');
+  try {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      mediaRecorder = new MediaRecorder(stream);
+      chunks = [];
+      mediaRecorder.ondataavailable = e => chunks.push(e.data);
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(chunks, {type: 'audio/webm'});
+        const {v, p, r} = getParams();
+        log.innerText = 'Слушаю и думаю...';
+        const fd = new FormData();
+        fd.append('file', blob, 'voice.webm'); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+        const res = await fetch('/ask', {method: 'POST', body: fd});
+        if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
+        const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
+        const reply = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
+        log.innerText = '🗣 Вы сказали: ' + heard + ' | 🧸 Ответ мишки: ' + reply;
+        const audioBlob = await res.blob();
+        const player = document.getElementById('player');
+        player.src = URL.createObjectURL(audioBlob);
+        player.play();
+      };
+      mediaRecorder.start();
+      btn.innerText = '⏹ Остановить и отправить';
+      btn.classList.add('recording');
+    } else {
+      mediaRecorder.stop();
+      btn.innerText = '🎤 Нажать и сказать в микрофон';
+      btn.classList.remove('recording');
+    }
+  } catch (e) { log.innerText = '❌ Микрофон недоступен: ' + e.message; }
+}
+</script>
+</body>
+</html>"""
 
 @app.post("/test_text")
 async def handle_text(
@@ -172,14 +173,12 @@ async def handle_text(
     pitch: str = Form("+18%"),
     rate: str = Form("-5%")
 ):
-    reply = ask_bear_brain(text)
-    wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
-    from urllib.parse import quote
-    return Response(
-        content=wav_bytes,
-        media_type="audio/wav",
-        headers={"X-Bear-Reply": quote(reply)}
-    )
+    try:
+        reply = ask_bear_brain(text)
+        wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
+        return Response(content=wav_bytes, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
+    except Exception as e:
+        return Response(content=str(e), status_code=500)
 
 @app.post("/ask")
 async def handle_voice(
@@ -188,18 +187,17 @@ async def handle_voice(
     pitch: str = Form("+18%"),
     rate: str = Form("-5%")
 ):
-    audio_data = await file.read()
-    user_text = await speech_to_text_armenian(audio_data, file.filename or "audio.wav")
-    if not user_text:
-        user_text = "Բարև"
-    reply = ask_bear_brain(user_text)
-    wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
-    from urllib.parse import quote
-    return Response(
-        content=wav_bytes,
-        media_type="audio/wav",
-        headers={
-            "X-User-Text": quote(user_text),
-            "X-Bear-Reply": quote(reply)
-        }
-    )
+    try:
+        audio_data = await file.read()
+        user_text = await speech_to_text_armenian(audio_data, file.filename or "audio.wav")
+        if not user_text:
+            user_text = "Բարև"
+        reply = ask_bear_brain(user_text)
+        wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
+        return Response(
+            content=wav_bytes,
+            media_type="audio/wav",
+            headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(reply)}
+        )
+    except Exception as e:
+        return Response(content=str(e), status_code=500)
