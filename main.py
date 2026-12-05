@@ -1,6 +1,7 @@
 import os
 import html
 import requests
+import azure.cognitiveservices.speech as speechsdk
 from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, Response
@@ -12,6 +13,7 @@ app = FastAPI()
 GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 AZURE_KEY = os.getenv("AZURE_SPEECH_KEY", "").strip()
+AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").strip()
 
 client = genai.Client(api_key=GEMINI_KEY)
 
@@ -43,22 +45,20 @@ def ask_bear_brain(user_text: str) -> str:
     return response.text.strip()
 
 def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> bytes:
-    url = "https://microsoft.com"
-    headers = {
-        "Ocp-Apim-Subscription-Key": AZURE_KEY,
-        "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "riff-16khz-16bit-mono-pcm",
-        "User-Agent": "ArmenianBearServer"
-    }
+    speech_config = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
+    speech_config.set_speech_synthesis_output_format(
+        speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm
+    )
+    synthesizer = speechsdk.SpeechSynthesizer(speech_config=speech_config, audio_config=None)
     safe_text = html.escape(text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
-    r = requests.post(url, headers=headers, data=ssml.encode("utf-8"), timeout=30)
-    if r.status_code != 200:
-        raise RuntimeError(f"Azure Error {r.status_code}: {r.text}")
-    if not r.content.startswith(b"RIFF"):
-        preview = r.content[:200].decode("utf-8", errors="ignore")
-        raise RuntimeError(f"Azure прислал не WAV: {preview}")
-    return r.content
+    result = synthesizer.speak_ssml_async(ssml).get()
+    if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
+        return result.audio_data
+    elif result.reason == speechsdk.ResultReason.Canceled:
+        details = result.cancellation_details
+        raise RuntimeError(f"Azure отказал: {details.reason} | {details.error_details}")
+    raise RuntimeError("Неизвестная ошибка синтеза речи")
 
 @app.get("/", response_class=HTMLResponse)
 async def test_page():
