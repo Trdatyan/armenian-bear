@@ -47,7 +47,7 @@ def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> byt
     headers = {
         "Ocp-Apim-Subscription-Key": AZURE_KEY,
         "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "audio-16khz-32kbitrate-mono-mp3",
+        "X-Microsoft-OutputFormat": "riff-16khz-16bit-mono-pcm",
         "User-Agent": "ArmenianBearServer"
     }
     safe_text = html.escape(text)
@@ -55,8 +55,9 @@ def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> byt
     r = requests.post(url, headers=headers, data=ssml.encode("utf-8"), timeout=30)
     if r.status_code != 200:
         raise RuntimeError(f"Azure Error {r.status_code}: {r.text}")
-    if len(r.content) < 500:
-        raise RuntimeError(f"Azure вернул пустой файл ({len(r.content)} байт)")
+    if not r.content.startswith(b"RIFF"):
+        preview = r.content[:200].decode("utf-8", errors="ignore")
+        raise RuntimeError(f"Azure прислал не WAV: {preview}")
     return r.content
 
 @app.get("/", response_class=HTMLResponse)
@@ -77,6 +78,7 @@ button { background: #d97706; color: white; border: none; font-weight: bold; cur
 button:hover { background: #b45309; }
 .rec-btn { background: #059669; }
 .rec-btn.recording { background: #dc2626; }
+.dl-btn { display: none; text-align: center; background: #2563eb; color: white; padding: 10px; border-radius: 8px; text-decoration: none; font-weight: bold; margin-top: 10px; }
 audio { width: 100%; margin-top: 15px; }
 .log { background: #f3f4f6; padding: 10px; border-radius: 8px; margin-top: 15px; font-size: 14px; white-space: pre-wrap; }
 </style>
@@ -97,7 +99,8 @@ audio { width: 100%; margin-top: 15px; }
 <textarea id="textInput" rows="2" placeholder="Բարև արջուկ, մի փոքրիկ հեքիաթ պատմիր..."></textarea>
 <button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
 <button type="button" id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
-<audio id="player" controls autoplay></audio>
+<audio id="player" controls></audio>
+<a id="dlLink" class="dl-btn" download="bear_voice.wav">📥 Скачать и открыть аудиофайл (bear_voice.wav)</a>
 <div id="log" class="log">Готов к проверке...</div>
 </div>
 <script>
@@ -107,6 +110,17 @@ function getParams() {
   const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + 'Hz';
   const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
   return {v, p, r};
+}
+function playBlob(blob, statusText) {
+  const wavBlob = new Blob([blob], {type: 'audio/wav'});
+  const url = URL.createObjectURL(wavBlob);
+  const player = document.getElementById('player');
+  player.src = url;
+  const dl = document.getElementById('dlLink');
+  dl.href = url;
+  dl.style.display = 'block';
+  document.getElementById('log').innerText = statusText;
+  player.play().catch(e => {});
 }
 async function sendText() {
   const log = document.getElementById('log');
@@ -121,11 +135,7 @@ async function sendText() {
     if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
     const answerText = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
     const blob = await res.blob();
-    log.innerText = '🔊 Аудио получено (' + Math.round(blob.size/1024) + ' КБ)\\n🧸 Ответ мишки: ' + answerText;
-    const player = document.getElementById('player');
-    player.src = URL.createObjectURL(blob);
-    player.load();
-    player.play().catch(e => console.log(e));
+    playBlob(blob, '🔊 Готово (' + Math.round(blob.size/1024) + ' КБ)\\n🧸 Ответ мишки: ' + answerText);
   } catch (e) { log.innerText = '❌ Ошибка: ' + e.message; }
 }
 async function toggleRecord() {
@@ -148,11 +158,7 @@ async function toggleRecord() {
         const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
         const reply = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
         const audioBlob = await res.blob();
-        log.innerText = '🔊 Аудио получено (' + Math.round(audioBlob.size/1024) + ' КБ)\\n🗣 Вы сказали: ' + heard + '\\n🧸 Ответ мишки: ' + reply;
-        const player = document.getElementById('player');
-        player.src = URL.createObjectURL(audioBlob);
-        player.load();
-        player.play().catch(e => console.log(e));
+        playBlob(audioBlob, '🔊 Готово (' + Math.round(audioBlob.size/1024) + ' КБ)\\n🗣 Вы сказали: ' + heard + '\\n🧸 Ответ мишки: ' + reply);
       };
       mediaRecorder.start();
       btn.innerText = '⏹ Остановить и отправить';
@@ -178,7 +184,7 @@ def handle_text(
     try:
         reply = ask_bear_brain(text)
         audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
-        return Response(content=audio_bytes, media_type="audio/mpeg", headers={"X-Bear-Reply": quote(reply)})
+        return Response(content=audio_bytes, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
     except Exception as e:
         return Response(content=str(e), status_code=500)
 
@@ -198,7 +204,7 @@ async def handle_voice(
         audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
         return Response(
             content=audio_bytes,
-            media_type="audio/mpeg",
+            media_type="audio/wav",
             headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(reply)}
         )
     except Exception as e:
