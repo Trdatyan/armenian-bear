@@ -35,7 +35,8 @@ async def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
 
 def ask_bear_brain(user_text: str) -> str:
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
+
         contents=user_text,
         config=types.GenerateContentConfig(
             system_instruction=BEAR_PROMPT,
