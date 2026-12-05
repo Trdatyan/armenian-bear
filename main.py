@@ -53,9 +53,10 @@ def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> byt
     safe_text = html.escape(text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
     r = requests.post(url, headers=headers, data=ssml.encode("utf-8"), timeout=30)
-    r.raise_for_status()
-    if not r.content:
-        raise RuntimeError("Azure вернул пустой аудиофайл (проверьте ключ и регион в Azure)")
+    if r.status_code != 200:
+        raise RuntimeError(f"Azure Error {r.status_code}: {r.text}")
+    if len(r.content) < 500:
+        raise RuntimeError(f"Azure вернул пустой файл ({len(r.content)} байт)")
     return r.content
 
 @app.get("/", response_class=HTMLResponse)
@@ -88,10 +89,10 @@ audio { width: 100%; margin-top: 15px; }
 <option value="hy-AM-AnahitNeural">Anahit (мягкий женский / детский)</option>
 <option value="hy-AM-HaykNeural">Hayk (добрый мужской / мультяшный)</option>
 </select>
-<label>Высота голоса (Pitch): <span id="pitchVal">+18%</span></label>
-<input type="range" id="pitch" min="-20" max="40" value="18" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
-<label>Скорость речи (Rate): <span id="rateVal">-5%</span></label>
-<input type="range" id="rate" min="-30" max="30" value="-5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+<label>Высота голоса (Pitch): <span id="pitchVal">+35Hz</span></label>
+<input type="range" id="pitch" min="-40" max="80" value="35" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'Hz'">
+<label>Скорость речи (Rate): <span id="rateVal">0%</span></label>
+<input type="range" id="rate" min="-30" max="30" value="0" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
 <label>Написать медвежонку по-армянски:</label>
 <textarea id="textInput" rows="2" placeholder="Բարև արջուկ, մի փոքրիկ հեքիաթ պատմիր..."></textarea>
 <button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
@@ -103,7 +104,7 @@ audio { width: 100%; margin-top: 15px; }
 let mediaRecorder, chunks = [];
 function getParams() {
   const v = document.getElementById('voice').value;
-  const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + '%';
+  const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + 'Hz';
   const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
   return {v, p, r};
 }
@@ -119,11 +120,12 @@ async function sendText() {
     const res = await fetch('/test_text', {method: 'POST', body: fd});
     if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
     const answerText = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
-    log.innerText = '🧸 Ответ мишки: ' + answerText;
     const blob = await res.blob();
+    log.innerText = '🔊 Аудио получено (' + Math.round(blob.size/1024) + ' КБ)\\n🧸 Ответ мишки: ' + answerText;
     const player = document.getElementById('player');
     player.src = URL.createObjectURL(blob);
-    player.play();
+    player.load();
+    player.play().catch(e => console.log(e));
   } catch (e) { log.innerText = '❌ Ошибка: ' + e.message; }
 }
 async function toggleRecord() {
@@ -145,11 +147,12 @@ async function toggleRecord() {
         if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
         const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
         const reply = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
-        log.innerText = '🗣 Вы сказали: ' + heard + ' | 🧸 Ответ мишки: ' + reply;
         const audioBlob = await res.blob();
+        log.innerText = '🔊 Аудио получено (' + Math.round(audioBlob.size/1024) + ' КБ)\\n🗣 Вы сказали: ' + heard + '\\n🧸 Ответ мишки: ' + reply;
         const player = document.getElementById('player');
         player.src = URL.createObjectURL(audioBlob);
-        player.play();
+        player.load();
+        player.play().catch(e => console.log(e));
       };
       mediaRecorder.start();
       btn.innerText = '⏹ Остановить и отправить';
@@ -169,8 +172,8 @@ async function toggleRecord() {
 def handle_text(
     text: str = Form(...),
     voice: str = Form("hy-AM-AnahitNeural"),
-    pitch: str = Form("+18%"),
-    rate: str = Form("-5%")
+    pitch: str = Form("+35Hz"),
+    rate: str = Form("0%")
 ):
     try:
         reply = ask_bear_brain(text)
@@ -183,8 +186,8 @@ def handle_text(
 async def handle_voice(
     file: UploadFile = File(...),
     voice: str = Form("hy-AM-AnahitNeural"),
-    pitch: str = Form("+18%"),
-    rate: str = Form("-5%")
+    pitch: str = Form("+35Hz"),
+    rate: str = Form("0%")
 ):
     try:
         audio_data = await file.read()
