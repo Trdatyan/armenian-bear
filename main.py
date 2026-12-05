@@ -1,6 +1,6 @@
 import os
 import html
-import httpx
+import requests
 from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import HTMLResponse, Response
@@ -12,7 +12,6 @@ app = FastAPI()
 GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
 AZURE_KEY = os.getenv("AZURE_SPEECH_KEY", "").strip()
-AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").strip()
 
 client = genai.Client(api_key=GEMINI_KEY)
 
@@ -23,15 +22,14 @@ BEAR_PROMPT = (
     "Մի օգտագործիր աստղանիշներ, սմայլիկներ կամ հատուկ նշաններ, որպեսզի տեքստը հարմար լինի բարձրաձայն կարդալու համար։"
 )
 
-async def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
+def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
     url = "https://groq.com"
     headers = {"Authorization": f"Bearer {GROQ_KEY}"}
     files = {"file": (filename, audio_bytes, "audio/wav")}
     data = {"model": "whisper-large-v3", "language": "hy"}
-    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as http:
-        r = await http.post(url, headers=headers, files=files, data=data)
-        r.raise_for_status()
-        return r.json().get("text", "").strip()
+    r = requests.post(url, headers=headers, files=files, data=data, timeout=30)
+    r.raise_for_status()
+    return r.json().get("text", "").strip()
 
 def ask_bear_brain(user_text: str) -> str:
     response = client.models.generate_content(
@@ -44,8 +42,8 @@ def ask_bear_brain(user_text: str) -> str:
     )
     return response.text.strip()
 
-async def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> bytes:
-    url = f"https://{AZURE_REGION}about:sanitized"
+def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> bytes:
+    url = "https://microsoft.com"
     headers = {
         "Ocp-Apim-Subscription-Key": AZURE_KEY,
         "Content-Type": "application/ssml+xml",
@@ -54,10 +52,9 @@ async def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) 
     }
     safe_text = html.escape(text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
-    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as http:
-        r = await http.post(url, headers=headers, content=ssml.encode("utf-8"))
-        r.raise_for_status()
-        return r.content
+    r = requests.post(url, headers=headers, data=ssml.encode("utf-8"), timeout=30)
+    r.raise_for_status()
+    return r.content
 
 @app.get("/", response_class=HTMLResponse)
 async def test_page():
@@ -167,7 +164,7 @@ async function toggleRecord() {
 </html>"""
 
 @app.post("/test_text")
-async def handle_text(
+def handle_text(
     text: str = Form(...),
     voice: str = Form("hy-AM-AnahitNeural"),
     pitch: str = Form("+18%"),
@@ -175,7 +172,7 @@ async def handle_text(
 ):
     try:
         reply = ask_bear_brain(text)
-        wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
+        wav_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
         return Response(content=wav_bytes, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
     except Exception as e:
         return Response(content=str(e), status_code=500)
@@ -189,11 +186,11 @@ async def handle_voice(
 ):
     try:
         audio_data = await file.read()
-        user_text = await speech_to_text_armenian(audio_data, file.filename or "audio.wav")
+        user_text = speech_to_text_armenian(audio_data, file.filename or "audio.wav")
         if not user_text:
             user_text = "Բարև"
         reply = ask_bear_brain(user_text)
-        wav_bytes = await text_to_speech_armenian(reply, voice, pitch, rate)
+        wav_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
         return Response(
             content=wav_bytes,
             media_type="audio/wav",
