@@ -1,5 +1,7 @@
 import os
+import re
 import html
+import struct
 import requests
 import azure.cognitiveservices.speech as speechsdk
 from urllib.parse import quote
@@ -18,11 +20,30 @@ AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").strip()
 client = genai.Client(api_key=GEMINI_KEY)
 
 BEAR_PROMPT = (
-    "Դու բարի, ուրախ և խելացի փափուկ արջուկ ես, ով շփվում է երեխայի հետ։ "
-    "Պատասխանիր պարզ, ջերմ, հեքիաթային և բացառապես հայերեն լեզվով։ "
-    "Եթե երեխան խնդրում է հեքիաթ պատմել, հորինիր հետաքրքիր ու բարի հեքիաթ։ "
-    "Մի օգտագործիր աստղանիշներ, սմայլիկներ կամ հատուկ նշաններ, որպեսզի տեքստը հարմար լինի բարձրաձայն կարդալու համար։"
+    "Դու բարի, ուրախ ու շատ ջերմ փափուկ արջուկ ես, ով խոսում է փոքրիկ երեխայի հետ։ "
+    "Խոսիր կենդանի, բնական, մանկական և հեքիաթային հայերենով, ինչպես սիրելի մուլտֆիլմի հերոս։ "
+    "Խուսափիր չոր գրական բառերից, պատասխանիր կարճ, ջերմ նախադասություններով։ "
+    "Երբեք մի օգտագործիր աստղանիշներ, սմայլիկներ կամ հատուկ նշաններ։"
 )
+
+def fix_armenian_text_for_tts(text: str) -> str:
+    # Заменяем лигатуру և на եվ, чтобы ни один синтезатор не проглатывал звук "ев"
+    text = re.sub(r'(^|\s)և', r'\1Եվ', text)
+    text = text.replace("և", "եվ")
+    return text
+
+def pcm_to_wav(pcm_data: bytes, sample_rate: int = 24000) -> bytes:
+    header = struct.pack(
+        '<4sI4s4sIHHIIHH4sI',
+        b'RIFF',
+        36 + len(pcm_data),
+        b'WAVE',
+        b'fmt ',
+        16, 1, 1, sample_rate, sample_rate * 2, 2, 16,
+        b'data',
+        len(pcm_data)
+    )
+    return header + pcm_data
 
 def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
     url = "https://groq.com"
@@ -39,26 +60,56 @@ def ask_bear_brain(user_text: str) -> str:
         contents=user_text,
         config=types.GenerateContentConfig(
             system_instruction=BEAR_PROMPT,
-            temperature=0.7,
+            temperature=0.75,
         ),
     )
     return response.text.strip()
 
-def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> bytes:
+def tts_gemini_native(text: str, voice_name: str) -> bytes:
+    clean_text = fix_armenian_text_for_tts(text)
+    prompt = (
+        f"Կարդա հետևյալ հայերեն տեքստը շատ բարի, ջերմ, կենդանի մանկական արջուկի ձայնով, "
+        f"ճիշտ հայկական առոգանությամբ և շեշտադրումներով (մի ավելացրու ուրիշ բառեր).\n\n{clean_text}"
+    )
+    response = client.models.generate_content(
+        model="gemini-2.5-flash-preview-tts",
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+                )
+            ),
+        ),
+    )
+    for part in response.candidates[0].content.parts:
+        if part.inline_data and part.inline_data.data:
+            raw = part.inline_data.data
+            if raw.startswith(b"RIFF"):
+                return raw
+            return pcm_to_wav(raw, 24000)
+    raise RuntimeError("Gemini не вернул аудиопоток")
+
+def tts_azure_fallback(text: str, voice: str, pitch: str, rate: str) -> bytes:
+    clean_text = fix_armenian_text_for_tts(text)
     speech_config = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     speech_config.set_speech_synthesis_output_format(
         speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm
     )
     synthesizer = speechsdk.SpeechSynthesizer(speech_config=speech_config, audio_config=None)
-    safe_text = html.escape(text)
+    safe_text = html.escape(clean_text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
     result = synthesizer.speak_ssml_async(ssml).get()
     if result.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
         return result.audio_data
-    elif result.reason == speechsdk.ResultReason.Canceled:
-        details = result.cancellation_details
-        raise RuntimeError(f"Azure отказал: {details.reason} | {details.error_details}")
-    raise RuntimeError("Неизвестная ошибка синтеза речи")
+    raise RuntimeError("Ошибка синтеза речи Azure")
+
+def synthesize_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
+    if engine.startswith("gemini:"):
+        voice_name = engine.split(":", 1)[1]
+        return tts_gemini_native(text, voice_name)
+    return tts_azure_fallback(text, engine, pitch, rate)
 
 @app.get("/", response_class=HTMLResponse)
 async def test_page():
@@ -85,22 +136,26 @@ audio { width: 100%; margin-top: 15px; }
 </head>
 <body>
 <div class="card">
-<h2>🧸 Тест голоса медвежонка</h2>
-<label>Голос Azure (Армянский):</label>
+<h2>🧸 Живой голос медвежонка</h2>
+<label>Выберите голосовой движок:</label>
 <select id="voice">
-<option value="hy-AM-AnahitNeural">Anahit (мягкий женский / детский)</option>
-<option value="hy-AM-HaykNeural">Hayk (добрый мужской / мультяшный)</option>
+<option value="gemini:Puck">🌟 Gemini Puck (живой, озорной голос медвежонка)</option>
+<option value="gemini:Aoede">🌟 Gemini Aoede (мягкий, теплый, сказочный)</option>
+<option value="gemini:Kore">🌟 Gemini Kore (нежный, ласковый)</option>
+<option value="gemini:Fenrir">🌟 Gemini Fenrir (добрый, глубокий)</option>
+<option value="hy-AM-AnahitNeural">Azure Anahit (запасной, с фиксом буквы և)</option>
+<option value="hy-AM-HaykNeural">Azure Hayk (запасной, с фиксом буквы և)</option>
 </select>
-<label>Высота голоса (Pitch): <span id="pitchVal">+35Hz</span></label>
-<input type="range" id="pitch" min="-40" max="80" value="35" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'Hz'">
-<label>Скорость речи (Rate): <span id="rateVal">0%</span></label>
-<input type="range" id="rate" min="-30" max="30" value="0" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+<label>Высота (только для запасного Azure): <span id="pitchVal">+5Hz</span></label>
+<input type="range" id="pitch" min="-20" max="30" value="5" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'Hz'">
+<label>Скорость (только для запасного Azure): <span id="rateVal">+5%</span></label>
+<input type="range" id="rate" min="-20" max="25" value="5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
 <label>Написать медвежонку по-армянски:</label>
-<textarea id="textInput" rows="2" placeholder="Բարև արջուկ, մի փոքրիկ հեքիաթ պատմիր..."></textarea>
+<textarea id="textInput" rows="2" placeholder="Բարև արջուկ, պատմիր մի փոքրիկ հեքիաթ..."></textarea>
 <button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
 <button type="button" id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
 <audio id="player" controls></audio>
-<a id="dlLink" class="dl-btn" download="bear_voice.wav">📥 Скачать и открыть аудиофайл (bear_voice.wav)</a>
+<a id="dlLink" class="dl-btn" download="bear_voice.wav">📥 Скачать аудиофайл (bear_voice.wav)</a>
 <div id="log" class="log">Готов к проверке...</div>
 </div>
 <script>
@@ -127,7 +182,7 @@ async function sendText() {
   const txt = document.getElementById('textInput').value.trim();
   if (!txt) { log.innerText = '⚠️ Сначала впишите текст в поле выше!'; return; }
   const {v, p, r} = getParams();
-  log.innerText = 'Медвежонок думает...';
+  log.innerText = 'Медвежонок думает и готовит голос...';
   try {
     const fd = new FormData();
     fd.append('text', txt); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
@@ -154,58 +209,3 @@ async function toggleRecord() {
         const fd = new FormData();
         fd.append('file', blob, 'voice.webm'); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
         const res = await fetch('/ask', {method: 'POST', body: fd});
-        if (!res.ok) { const err = await res.text(); log.innerText = '❌ Ошибка сервера: ' + err; return; }
-        const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
-        const reply = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
-        const audioBlob = await res.blob();
-        playBlob(audioBlob, '🔊 Готово (' + Math.round(audioBlob.size/1024) + ' КБ)\\n🗣 Вы сказали: ' + heard + '\\n🧸 Ответ мишки: ' + reply);
-      };
-      mediaRecorder.start();
-      btn.innerText = '⏹ Остановить и отправить';
-      btn.classList.add('recording');
-    } else {
-      mediaRecorder.stop();
-      btn.innerText = '🎤 Нажать и сказать в микрофон';
-      btn.classList.remove('recording');
-    }
-  } catch (e) { log.innerText = '❌ Микрофон недоступен: ' + e.message; }
-}
-</script>
-</body>
-</html>"""
-
-@app.post("/test_text")
-def handle_text(
-    text: str = Form(...),
-    voice: str = Form("hy-AM-AnahitNeural"),
-    pitch: str = Form("+35Hz"),
-    rate: str = Form("0%")
-):
-    try:
-        reply = ask_bear_brain(text)
-        audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
-        return Response(content=audio_bytes, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
-    except Exception as e:
-        return Response(content=str(e), status_code=500)
-
-@app.post("/ask")
-async def handle_voice(
-    file: UploadFile = File(...),
-    voice: str = Form("hy-AM-AnahitNeural"),
-    pitch: str = Form("+35Hz"),
-    rate: str = Form("0%")
-):
-    try:
-        audio_data = await file.read()
-        user_text = speech_to_text_armenian(audio_data, file.filename or "audio.wav")
-        if not user_text:
-            user_text = "Բարև"
-        reply = ask_bear_brain(user_text)
-        audio_bytes = text_to_speech_armenian(reply, voice, pitch, rate)
-        return Response(
-            content=audio_bytes,
-            media_type="audio/wav",
-            headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(reply)}
-        )
-    except Exception as e:
-        return Response(content=str(e), status_code=500)
