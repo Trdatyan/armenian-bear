@@ -28,7 +28,7 @@ async def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
     headers = {"Authorization": f"Bearer {GROQ_KEY}"}
     files = {"file": (filename, audio_bytes, "audio/wav")}
     data = {"model": "whisper-large-v3", "language": "hy"}
-    async with httpx.AsyncClient(timeout=30.0) as http:
+    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as http:
         r = await http.post(url, headers=headers, files=files, data=data)
         r.raise_for_status()
         return r.json().get("text", "").strip()
@@ -36,7 +36,6 @@ async def speech_to_text_armenian(audio_bytes: bytes, filename: str) -> str:
 def ask_bear_brain(user_text: str) -> str:
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
-
         contents=user_text,
         config=types.GenerateContentConfig(
             system_instruction=BEAR_PROMPT,
@@ -55,7 +54,7 @@ async def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) 
     }
     safe_text = html.escape(text)
     ssml = f"<speak version='1.0' xml:lang='hy-AM'><voice name='{voice}'><prosody pitch='{pitch}' rate='{rate}'>{safe_text}</prosody></voice></speak>"
-    async with httpx.AsyncClient(timeout=30.0) as http:
+    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as http:
         r = await http.post(url, headers=headers, content=ssml.encode("utf-8"))
         r.raise_for_status()
         return r.content
