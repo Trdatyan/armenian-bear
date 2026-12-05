@@ -47,7 +47,8 @@ def text_to_speech_armenian(text: str, voice: str, pitch: str, rate: str) -> byt
     headers = {
         "Ocp-Apim-Subscription-Key": AZURE_KEY,
         "Content-Type": "application/ssml+xml",
-        "X-Microsoft-OutputFormat": "riff-16khz-16bit-mono-pcm",
+        "X-Microsoft-OutputFormat": "audio-16khz-32kbitrate-mono-mp3",
+
         "User-Agent": "ArmenianBearServer"
     }
     safe_text = html.escape(text)
