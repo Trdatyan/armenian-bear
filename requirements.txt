@@ -1,6 +1,6 @@
 fastapi
 uvicorn
 python-multipart
-httpx
 google-genai
 requests
+azure-cognitiveservices-speech
