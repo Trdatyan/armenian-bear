@@ -1,6 +1,6 @@
 import os, re, io, html, wave, requests
 import numpy as np
-from scipy.signal import resample
+from scipy.signal import butter, lfilter
 import azure.cognitiveservices.speech as speechsdk
 from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
@@ -30,6 +30,7 @@ def build_prompt(learn_lang: str) -> str:
         "Դու բարի, ուրախ ու շատ ջերմ փափուկ արջուկ ես, ով խոսում է փոքրիկ երեխայի հետ։ "
         "Խոսիր կենդանի, բնական, մանկական և հեքիաթային հայերենով։ "
         "Խուսափիր չոր գրական բառերից, պատասխանիր կարճ, ջերմ նախադասություններով (2-3 նախադասություն)։ "
+        "Օգտագործիր հայկական կետադրական նշաններ (՞, ՛, ։), որպեսզի ձայնդ հնչի արտահայտիչ։ "
         "Երբեք մի օգտագործիր աստղանիշներ, սմայլիկներ կամ հատուկ նշաններ։"
     )
     if learn_lang != "none" and learn_lang in LANG_CONFIG:
@@ -46,24 +47,57 @@ def fix_armenian_text(text: str) -> str:
     text = re.sub(r'(^|\s)և', r'\1Եվ', text)
     return text.replace("և", "եվ")
 
-def shift_formants(wav_bytes: bytes, shift_pct: int) -> bytes:
-    if shift_pct == 0:
-        return wav_bytes
+def make_expressive_ssml(text: str, base_voice: str) -> str:
+    clean = fix_armenian_text(text).replace("[[", "").replace("]]", "")
+    # Разбиваем на предложения для живой интонации и естественного дыхания
+    sentences = re.split(r'(?<=[։.!?])\s+', clean)
+    body = ""
+    for s in sentences:
+        s = s.strip()
+        if not s:
+            continue
+        esc = html.escape(s)
+        if "՞" in s or "?" in s:
+            # Вопросительная, любопытная интонация
+            body += f'<prosody pitch="+6Hz" rate="+4%" contour="(70%,+8Hz) (95%,+18Hz)">{esc}</prosody><break time="260ms"/>'
+        elif "՛" in s or "!" in s:
+            # Радостная, теплая интонация
+            body += f'<prosody pitch="+8Hz" rate="+7%">{esc}</prosody><break time="220ms"/>'
+        else:
+            # Мягкое сказочное повествование
+            body += f'<prosody pitch="+2Hz" rate="+3%">{esc}</prosody><break time="200ms"/>'
+
+    return (
+        f'<speak version="1.0" xmlns="http://w3.org" xml:lang="hy-AM">'
+        f'<voice name="{base_voice}">{body}</voice>'
+        f'</speak>'
+    )
+
+def warm_studio_filter(wav_bytes: bytes, warmth: int) -> bytes:
     with wave.open(io.BytesIO(wav_bytes), 'rb') as wf:
         params = wf.getparams()
+        sr = wf.getframerate()
         frames = wf.readframes(wf.getnframes())
-    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32)
-    factor = 1.0 + (shift_pct / 100.0) * 0.6
-    new_len = int(len(samples) / factor)
-    if new_len < 100:
-        return wav_bytes
-    stretched = resample(samples, new_len)
-    final = resample(stretched, len(samples))
-    final = np.clip(final, -32768, 32767).astype(np.int16)
+    samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+    # Убираем резкий «металлический» звон синтезатора мягким фильтром низких частот (4800 Гц)
+    cutoff = max(3500.0, 5600.0 - warmth * 60.0)
+    nyq = 0.5 * sr
+    b, a = butter(2, cutoff / nyq, btype='low')
+    filtered = lfilter(b, a, samples)
+
+    # Мягкая сатурация (теплый ламповый/плюшевый оттенок) + выравнивание громкости
+    drive = 1.0 + max(0, warmth) * 0.03
+    warm = np.tanh(filtered * drive) / np.tanh(drive)
+    peak = np.max(np.abs(warm))
+    if peak > 0:
+        warm = warm / peak * 0.92
+
+    out_samples = (warm * 32767.0).astype(np.int16)
     out = io.BytesIO()
     with wave.open(out, 'wb') as wf:
         wf.setparams(params)
-        wf.writeframes(final.tobytes())
+        wf.writeframes(out_samples.tobytes())
     return out.getvalue()
 
 def stt_multilang(audio_bytes: bytes, filename: str) -> str:
@@ -81,24 +115,18 @@ def ask_brain(user_text: str, learn_lang: str) -> str:
     res = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=user_text,
-        config=types.GenerateContentConfig(system_instruction=build_prompt(learn_lang), temperature=0.75)
+        config=types.GenerateContentConfig(system_instruction=build_prompt(learn_lang), temperature=0.8)
     )
     return res.text.strip()
 
-def tts_multilang(text: str, base_voice: str, formant: int) -> bytes:
-    clean = fix_armenian_text(text).replace("[[", "").replace("]]", "")
-    escaped = html.escape(clean)
-    ssml = (
-        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="hy-AM">'
-        f'<voice name="{base_voice}"><prosody rate="+5%">{escaped}</prosody></voice>'
-        f'</speak>'
-    )
+def tts_multilang(text: str, base_voice: str, warmth: int) -> bytes:
+    ssml = make_expressive_ssml(text, base_voice)
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
     syn = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
     res = syn.speak_ssml_async(ssml).get()
     if res.reason == speechsdk.ResultReason.SynthesizingAudioCompleted:
-        return shift_formants(res.audio_data, formant)
+        return warm_studio_filter(res.audio_data, warmth)
     raise RuntimeError(f"Ошибка синтеза речи: {res.cancellation_details.error_details}")
 
 @app.get("/")
