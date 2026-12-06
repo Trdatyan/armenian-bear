@@ -90,17 +90,17 @@ def tts_multilang(text: str, base_voice: str, learn_lang: str, formant: int) -> 
     _, foreign_locale, foreign_voice = LANG_CONFIG.get(learn_lang, LANG_CONFIG["none"])
 
     parts = re.split(r'\[\[(.*?)\]\]', clean)
-    ssml_body = ""
+    voices_xml = ""
     for i, chunk in enumerate(parts):
         if not chunk.strip():
             continue
         escaped = html.escape(chunk)
         if i % 2 == 1 and learn_lang != "none":
-            ssml_body += f"<break time='180ms'/><voice name='{foreign_voice}'><lang xml:lang='{foreign_locale}'><prosody rate='-8%'>{escaped}</prosody></lang></voice><break time='180ms'/>"
+            voices_xml += f'<voice name="{foreign_voice}"><prosody rate="-8%">{escaped}</prosody></voice>'
         else:
-            ssml_body += f"<prosody rate='+6%'>{escaped}</prosody>"
+            voices_xml += f'<voice name="{base_voice}"><prosody rate="+6%">{escaped}</prosody></voice>'
 
-    ssml = f"<speak version='1.0' xmlns='http://w3.org' xml:lang='hy-AM'><voice name='{base_voice}'>{ssml_body}</voice></speak>"
+    ssml = f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="hy-AM">{voices_xml}</speak>'
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
     syn = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
