@@ -18,11 +18,11 @@ AZURE_REGION = "".join(os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").sp
 client = genai.Client(api_key=GEMINI_KEY)
 
 LANG_CONFIG = {
-    "none": ("", "hy-AM"),
-    "en": ("Անգլերեն (English)", "en-US"),
-    "fr": ("Ֆրանսերեն (Français)", "fr-FR"),
-    "de": ("Գերմաներեն (Deutsch)", "de-DE"),
-    "zh": ("Չինարեն (中文)", "zh-CN"),
+    "none": "",
+    "en": "Անգլերեն (English)",
+    "fr": "Ֆրանսերեն (Français)",
+    "de": "Գերմաներեն (Deutsch)",
+    "zh": "Չինարեն (中文)",
 }
 
 def build_prompt(learn_lang: str) -> str:
@@ -33,12 +33,12 @@ def build_prompt(learn_lang: str) -> str:
         "Երբեք մի օգտագործիր աստղանիշներ, սմայլիկներ կամ հատուկ նշաններ։"
     )
     if learn_lang != "none" and learn_lang in LANG_CONFIG:
-        lang_name = LANG_CONFIG[learn_lang][0]
+        lang_name = LANG_CONFIG[learn_lang]
         base += (
             f" Հիմա դու օգնում ես երեխային խաղի միջոցով սովորել {lang_name}։ "
             f"Հիմնականում խոսիր հայերեն, բայց ամեն պատասխանի մեջ սովորեցրու 1-2 պարզ բառ կամ արտահայտություն այդ լեզվով, "
             f"բացատրիր հայերենով և խնդրիր երեխային կրկնել։ "
-            f"Օտար բառերն ու արտահայտությունները պարտադիր վերցրու կրկնակի փակագծերի մեջ, օրինակ՝ [[Apple]] կամ [[Bonjour]]։"
+            f"Օտար բառերը գրիր բնօրինակ տառերով (օրինակ՝ Apple, Bonjour), իսկ չինարեն բառերի համար գրիր հնչողությունը հայերեն տառերով։"
         )
     return base
 
@@ -85,22 +85,14 @@ def ask_brain(user_text: str, learn_lang: str) -> str:
     )
     return res.text.strip()
 
-def tts_multilang(text: str, base_voice: str, learn_lang: str, formant: int) -> bytes:
-    clean = fix_armenian_text(text)
-    _, foreign_locale = LANG_CONFIG.get(learn_lang, LANG_CONFIG["none"])
-
-    parts = re.split(r'\[\[(.*?)\]\]', clean)
-    inner_xml = ""
-    for i, chunk in enumerate(parts):
-        if not chunk.strip():
-            continue
-        escaped = html.escape(chunk)
-        if i % 2 == 1 and learn_lang != "none":
-            inner_xml += f'<lang xml:lang="{foreign_locale}"><prosody rate="-5%">{escaped}</prosody></lang>'
-        else:
-            inner_xml += f'<prosody rate="+6%">{escaped}</prosody>'
-
-    ssml = f'<speak version="1.0" xmlns="http://w3.org" xml:lang="hy-AM"><voice name="{base_voice}">{inner_xml}</voice></speak>'
+def tts_multilang(text: str, base_voice: str, formant: int) -> bytes:
+    clean = fix_armenian_text(text).replace("[[", "").replace("]]", "")
+    escaped = html.escape(clean)
+    ssml = (
+        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="hy-AM">'
+        f'<voice name="{base_voice}"><prosody rate="+5%">{escaped}</prosody></voice>'
+        f'</speak>'
+    )
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
     syn = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
@@ -117,9 +109,8 @@ def index():
 def test_text(text: str = Form(...), voice: str = Form("hy-AM-AnahitNeural"), learn_lang: str = Form("none"), formant: int = Form(12)):
     try:
         reply = ask_brain(text, learn_lang)
-        display_reply = reply.replace("[[", "").replace("]]", "")
-        wav = tts_multilang(reply, voice, learn_lang, formant)
-        return Response(content=wav, media_type="audio/wav", headers={"X-Bear-Reply": quote(display_reply)})
+        wav = tts_multilang(reply, voice, formant)
+        return Response(content=wav, media_type="audio/wav", headers={"X-Bear-Reply": quote(reply)})
     except Exception as e:
         return Response(content=str(e), status_code=500)
 
@@ -128,8 +119,7 @@ async def ask(file: UploadFile = File(...), voice: str = Form("hy-AM-AnahitNeura
     try:
         user_text = stt_multilang(await file.read(), file.filename or "audio.wav") or "Բարև"
         reply = ask_brain(user_text, learn_lang)
-        display_reply = reply.replace("[[", "").replace("]]", "")
-        wav = tts_multilang(reply, voice, learn_lang, formant)
-        return Response(content=wav, media_type="audio/wav", headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(display_reply)})
+        wav = tts_multilang(reply, voice, formant)
+        return Response(content=wav, media_type="audio/wav", headers={"X-User-Text": quote(user_text), "X-Bear-Reply": quote(reply)})
     except Exception as e:
         return Response(content=str(e), status_code=500)
