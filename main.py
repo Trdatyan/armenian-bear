@@ -8,10 +8,10 @@ from google.genai import types
 
 app = FastAPI()
 
-GROQ_KEY = os.getenv("GROQ_API_KEY", "").strip()
-GEMINI_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-AZURE_KEY = os.getenv("AZURE_SPEECH_KEY", "").strip()
-AZURE_REGION = os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").strip()
+GROQ_KEY = "".join(os.getenv("GROQ_API_KEY", "").split())
+GEMINI_KEY = "".join(os.getenv("GEMINI_API_KEY", "").split())
+AZURE_KEY = "".join(os.getenv("AZURE_SPEECH_KEY", "").split())
+AZURE_REGION = "".join(os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").split())
 
 client = genai.Client(api_key=GEMINI_KEY)
 
@@ -54,7 +54,11 @@ def tts_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
     if engine.startswith("gemini:"):
         vname = engine.split(":", 1)[1]
         prompt = f"Կարդա հետևյալ հայերեն տեքստը շատ բարի, ջերմ, կենդանի մանկական արջուկի ձայնով, ճիշտ հայկական առոգանությամբ (մի ավելացրու ուրիշ բառեր).\n\n{clean}"
-        url = f"https://googleapis.com{GEMINI_KEY}"
+        url = "https://googleapis.com"
+        headers = {
+            "Content-Type": "application/json",
+            "x-goog-api-key": GEMINI_KEY
+        }
         payload = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
@@ -68,7 +72,7 @@ def tts_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
                 }
             }
         }
-        r = requests.post(url, json=payload, timeout=40)
+        r = requests.post(url, headers=headers, json=payload, timeout=40)
         if r.status_code != 200:
             raise RuntimeError(f"Gemini TTS ({r.status_code}): {r.text}")
         data = r.json()
