@@ -1,5 +1,6 @@
 import os, re, html, requests
 import azure.cognitiveservices.speech as speechsdk
+from elevenlabs.client import ElevenLabs
 from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, Response
@@ -15,6 +16,7 @@ AZURE_KEY = "".join(os.getenv("AZURE_SPEECH_KEY", "").split())
 AZURE_REGION = "".join(os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").split())
 
 client = genai.Client(api_key=GEMINI_KEY)
+eleven_client = ElevenLabs(api_key=ELEVEN_KEY) if ELEVEN_KEY else None
 
 BEAR_PROMPT = (
     "Դու բարի, ուրախ ու շատ ջերմ փափուկ արջուկ ես, ով խոսում է փոքրիկ երեխայի հետ։ "
@@ -49,28 +51,16 @@ def ask_brain(user_text: str) -> str:
 def tts_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
     clean = fix_armenian_text(text)
     if engine.startswith("eleven:"):
-        if not ELEVEN_KEY:
+        if not eleven_client:
             raise RuntimeError("Не добавлен ключ ELEVENLABS_API_KEY в настройках Render!")
         voice_id = engine.split(":", 1)[1]
-        url = f"https://elevenlabs.io{voice_id}"
-        headers = {
-            "xi-api-key": ELEVEN_KEY,
-            "Content-Type": "application/json",
-            "Accept": "audio/mpeg"
-        }
-        payload = {
-            "text": clean,
-            "model_id": "eleven_multilingual_v2",
-            "voice_settings": {
-                "stability": 0.45,
-                "similarity_boost": 0.75,
-                "style": 0.35
-            }
-        }
-        r = requests.post(url, headers=headers, json=payload, timeout=35)
-        if r.status_code != 200:
-            raise RuntimeError(f"ElevenLabs ({r.status_code}): {r.text}")
-        return r.content
+        audio_stream = eleven_client.text_to_speech.convert(
+            voice_id=voice_id,
+            text=clean,
+            model_id="eleven_multilingual_v2",
+            output_format="mp3_44100_128",
+        )
+        return b"".join(audio_stream)
 
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
