@@ -18,11 +18,11 @@ AZURE_REGION = "".join(os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").sp
 client = genai.Client(api_key=GEMINI_KEY)
 
 LANG_CONFIG = {
-    "none": ("", "hy-AM", "hy-AM-AnahitNeural"),
-    "en": ("Անգլերեն (English)", "en-US", "en-US-AnaNeural"),
-    "fr": ("Ֆրանսերեն (Français)", "fr-FR", "fr-FR-EloiseNeural"),
-    "de": ("Գերմաներեն (Deutsch)", "de-DE", "de-DE-GiselaNeural"),
-    "zh": ("Չինարեն (中文)", "zh-CN", "zh-CN-XiaoxiaoNeural"),
+    "none": ("", "hy-AM"),
+    "en": ("Անգլերեն (English)", "en-US"),
+    "fr": ("Ֆրանսերեն (Français)", "fr-FR"),
+    "de": ("Գերմաներեն (Deutsch)", "de-DE"),
+    "zh": ("Չինարեն (中文)", "zh-CN"),
 }
 
 def build_prompt(learn_lang: str) -> str:
@@ -87,20 +87,20 @@ def ask_brain(user_text: str, learn_lang: str) -> str:
 
 def tts_multilang(text: str, base_voice: str, learn_lang: str, formant: int) -> bytes:
     clean = fix_armenian_text(text)
-    _, foreign_locale, foreign_voice = LANG_CONFIG.get(learn_lang, LANG_CONFIG["none"])
+    _, foreign_locale = LANG_CONFIG.get(learn_lang, LANG_CONFIG["none"])
 
     parts = re.split(r'\[\[(.*?)\]\]', clean)
-    voices_xml = ""
+    inner_xml = ""
     for i, chunk in enumerate(parts):
         if not chunk.strip():
             continue
         escaped = html.escape(chunk)
         if i % 2 == 1 and learn_lang != "none":
-            voices_xml += f'<voice name="{foreign_voice}"><prosody rate="-8%">{escaped}</prosody></voice>'
+            inner_xml += f'<lang xml:lang="{foreign_locale}"><prosody rate="-5%">{escaped}</prosody></lang>'
         else:
-            voices_xml += f'<voice name="{base_voice}"><prosody rate="+6%">{escaped}</prosody></voice>'
+            inner_xml += f'<prosody rate="+6%">{escaped}</prosody>'
 
-    ssml = f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="hy-AM">{voices_xml}</speak>'
+    ssml = f'<speak version="1.0" xmlns="http://w3.org" xml:lang="hy-AM"><voice name="{base_voice}">{inner_xml}</voice></speak>'
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
     syn = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
