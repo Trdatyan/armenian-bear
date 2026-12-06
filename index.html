@@ -23,10 +23,9 @@ audio { width: 100%; margin-top: 15px; }
 <h2>🧸 Живой голос медвежонка</h2>
 <label>Выберите голосовой движок:</label>
 <select id="voice">
-<option value="gemini:Puck">🌟 Gemini Puck (живой, озорной голос медвежонка)</option>
-<option value="gemini:Aoede">🌟 Gemini Aoede (мягкий, теплый, сказочный)</option>
-<option value="gemini:Kore">🌟 Gemini Kore (нежный, ласковый)</option>
-<option value="gemini:Fenrir">🌟 Gemini Fenrir (добрый, глубокий)</option>
+<option value="eleven:TX3LPaxmHKxFdv7VOQHJ">🌟 ElevenLabs Liam (теплый, добрый голос мишки)</option>
+<option value="eleven:EXAVITQu4vr4xnSDxMaL">🌟 ElevenLabs Sarah (мягкий, сказочный голос)</option>
+<option value="eleven:pFZP5JQG7iQjIQuC4Bku">🌟 ElevenLabs Lily (нежный детский тембр)</option>
 <option value="hy-AM-AnahitNeural">Azure Anahit (запасной, с фиксом буквы և)</option>
 <option value="hy-AM-HaykNeural">Azure Hayk (запасной, с фиксом буквы և)</option>
 </select>
@@ -50,7 +49,7 @@ function getParams() {
   return {v, p, r};
 }
 function playBlob(blob, statusText) {
-  const url = URL.createObjectURL(new Blob([blob], {type: 'audio/wav'}));
+  const url = URL.createObjectURL(blob);
   const player = document.getElementById('player');
   player.src = url;
   document.getElementById('log').innerText = statusText;
