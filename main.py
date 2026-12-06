@@ -1,4 +1,4 @@
-import os, re, html, struct, requests
+import os, re, html, base64, struct, requests
 import azure.cognitiveservices.speech as speechsdk
 from urllib.parse import quote
 from fastapi import FastAPI, UploadFile, File, Form
@@ -54,19 +54,30 @@ def tts_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
     if engine.startswith("gemini:"):
         vname = engine.split(":", 1)[1]
         prompt = f"Կարդա հետևյալ հայերեն տեքստը շատ բարի, ջերմ, կենդանի մանկական արջուկի ձայնով, ճիշտ հայկական առոգանությամբ (մի ավելացրու ուրիշ բառեր).\n\n{clean}"
-        res = client.models.generate_content(
-            model="gemini-2.5-flash-preview-tts",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=vname)))
-            )
-        )
-        for part in res.candidates[0].content.parts:
-            if part.inline_data and part.inline_data.data:
-                raw = part.inline_data.data
+        url = f"https://googleapis.com{GEMINI_KEY}"
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": vname
+                        }
+                    }
+                }
+            }
+        }
+        r = requests.post(url, json=payload, timeout=40)
+        if r.status_code != 200:
+            raise RuntimeError(f"Gemini TTS ({r.status_code}): {r.text}")
+        data = r.json()
+        for part in data["candidates"][0]["content"]["parts"]:
+            if "inlineData" in part and "data" in part["inlineData"]:
+                raw = base64.b64decode(part["inlineData"]["data"])
                 return raw if raw.startswith(b"RIFF") else pcm_to_wav(raw, 24000)
-        raise RuntimeError("Gemini не вернул аудио")
+        raise RuntimeError("Gemini не вернул аудиопоток")
+
     cfg = speechsdk.SpeechConfig(subscription=AZURE_KEY, region=AZURE_REGION)
     cfg.set_speech_synthesis_output_format(speechsdk.SpeechSynthesisOutputFormat.Riff16Khz16BitMonoPcm)
     syn = speechsdk.SpeechSynthesizer(speech_config=cfg, audio_config=None)
