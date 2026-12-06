@@ -20,21 +20,28 @@ audio { width: 100%; margin-top: 15px; }
 </head>
 <body>
 <div class="card">
-<h2>🧸 Живой голос медвежонка</h2>
-<label>Выберите голосовой движок:</label>
-<select id="voice">
-<option value="eleven:TX3LPaxmHKxFdv7VOQHJ">🌟 ElevenLabs Liam (теплый, добрый голос мишки)</option>
-<option value="eleven:EXAVITQu4vr4xnSDxMaL">🌟 ElevenLabs Sarah (мягкий, сказочный голос)</option>
-<option value="eleven:pFZP5JQG7iQjIQuC4Bku">🌟 ElevenLabs Lily (нежный детский тембр)</option>
-<option value="hy-AM-AnahitNeural">Azure Anahit (запасной, с фиксом буквы և)</option>
-<option value="hy-AM-HaykNeural">Azure Hayk (запасной, с фиксом буквы և)</option>
+<h2>🧸 Многоязычный Медвежонок</h2>
+
+<label>Режим обучения ребенка:</label>
+<select id="learnLang">
+<option value="none">🇦🇲 Только армянский (сказки и общение)</option>
+<option value="en">🇬🇧 Учим Английский (через армянский)</option>
+<option value="fr">🇫🇷 Учим Французский (через армянский)</option>
+<option value="de">🇩🇪 Учим Немецкий (через армянский)</option>
+<option value="zh">🇨🇳 Учим Китайский (через армянский)</option>
 </select>
-<label>Высота (только для Azure): <span id="pitchVal">+5Hz</span></label>
-<input type="range" id="pitch" min="-20" max="30" value="5" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'Hz'">
-<label>Скорость (только для Azure): <span id="rateVal">+5%</span></label>
-<input type="range" id="rate" min="-20" max="25" value="5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
-<label>Написать медвежонку по-армянски:</label>
-<textarea id="textInput" rows="2" placeholder="Բարև արջուկ, պատմիր մի փոքրիկ և բարի հեքիաթ..."></textarea>
+
+<label>Базовый голос:</label>
+<select id="voice">
+<option value="hy-AM-AnahitNeural">Anahit (мягкий женский / детский)</option>
+<option value="hy-AM-HaykNeural">Hayk (добрый мужской / сказочник)</option>
+</select>
+
+<label>Мягкость и «плюшевость» тембра (Форманты): <span id="formantVal">+12%</span></label>
+<input type="range" id="formant" min="-10" max="25" value="12" oninput="document.getElementById('formantVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+
+<label>Написать медвежонку (можно по-армянски или по-русски):</label>
+<textarea id="textInput" rows="2" placeholder="Արի խաղանք ու նոր բառ սովորենք..."></textarea>
 <button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
 <button type="button" id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
 <audio id="player" controls></audio>
@@ -43,13 +50,14 @@ audio { width: 100%; margin-top: 15px; }
 <script>
 let mediaRecorder, chunks = [];
 function getParams() {
-  const v = document.getElementById('voice').value;
-  const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + 'Hz';
-  const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
-  return {v, p, r};
+  return {
+    v: document.getElementById('voice').value,
+    l: document.getElementById('learnLang').value,
+    f: document.getElementById('formant').value
+  };
 }
 function playBlob(blob, statusText) {
-  const url = URL.createObjectURL(blob);
+  const url = URL.createObjectURL(new Blob([blob], {type: 'audio/wav'}));
   const player = document.getElementById('player');
   player.src = url;
   document.getElementById('log').innerText = statusText;
@@ -59,11 +67,11 @@ async function sendText() {
   const log = document.getElementById('log');
   const txt = document.getElementById('textInput').value.trim();
   if (!txt) { log.innerText = '⚠️ Сначала впишите текст!'; return; }
-  const {v, p, r} = getParams();
-  log.innerText = 'Медвежонок думает и готовит голос...';
+  const {v, l, f} = getParams();
+  log.innerText = 'Медвежонок думает...';
   try {
     const fd = new FormData();
-    fd.append('text', txt); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+    fd.append('text', txt); fd.append('voice', v); fd.append('learn_lang', l); fd.append('formant', f);
     const res = await fetch('/test_text', {method: 'POST', body: fd});
     if (!res.ok) { log.innerText = '❌ Ошибка: ' + await res.text(); return; }
     const ans = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
@@ -80,11 +88,11 @@ async function toggleRecord() {
       chunks = [];
       mediaRecorder.ondataavailable = e => chunks.push(e.data);
       mediaRecorder.onstop = async () => {
-        const {v, p, r} = getParams();
+        const {v, l, f} = getParams();
         log.innerText = 'Слушаю и думаю...';
         const fd = new FormData();
         fd.append('file', new Blob(chunks, {type: 'audio/webm'}), 'voice.webm');
-        fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+        fd.append('voice', v); fd.append('learn_lang', l); fd.append('formant', f);
         const res = await fetch('/ask', {method: 'POST', body: fd});
         if (!res.ok) { log.innerText = '❌ Ошибка: ' + await res.text(); return; }
         const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
