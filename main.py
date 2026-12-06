@@ -49,7 +49,6 @@ def fix_armenian_text(text: str) -> str:
 
 def make_expressive_ssml(text: str, base_voice: str) -> str:
     clean = fix_armenian_text(text).replace("[[", "").replace("]]", "")
-    # Разбиваем на предложения для живой интонации и естественного дыхания
     sentences = re.split(r'(?<=[։.!?])\s+', clean)
     body = ""
     for s in sentences:
@@ -58,17 +57,14 @@ def make_expressive_ssml(text: str, base_voice: str) -> str:
             continue
         esc = html.escape(s)
         if "՞" in s or "?" in s:
-            # Вопросительная, любопытная интонация
-            body += f'<prosody pitch="+6Hz" rate="+4%" contour="(70%,+8Hz) (95%,+18Hz)">{esc}</prosody><break time="260ms"/>'
+            body += f'<prosody pitch="+10Hz" rate="+5%">{esc}</prosody><break time="260ms"/>'
         elif "՛" in s or "!" in s:
-            # Радостная, теплая интонация
             body += f'<prosody pitch="+8Hz" rate="+7%">{esc}</prosody><break time="220ms"/>'
         else:
-            # Мягкое сказочное повествование
             body += f'<prosody pitch="+2Hz" rate="+3%">{esc}</prosody><break time="200ms"/>'
 
     return (
-        f'<speak version="1.0" xmlns="http://w3.org" xml:lang="hy-AM">'
+        f'<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="hy-AM">'
         f'<voice name="{base_voice}">{body}</voice>'
         f'</speak>'
     )
@@ -80,13 +76,11 @@ def warm_studio_filter(wav_bytes: bytes, warmth: int) -> bytes:
         frames = wf.readframes(wf.getnframes())
     samples = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
 
-    # Убираем резкий «металлический» звон синтезатора мягким фильтром низких частот (4800 Гц)
     cutoff = max(3500.0, 5600.0 - warmth * 60.0)
     nyq = 0.5 * sr
     b, a = butter(2, cutoff / nyq, btype='low')
     filtered = lfilter(b, a, samples)
 
-    # Мягкая сатурация (теплый ламповый/плюшевый оттенок) + выравнивание громкости
     drive = 1.0 + max(0, warmth) * 0.03
     warm = np.tanh(filtered * drive) / np.tanh(drive)
     peak = np.max(np.abs(warm))
