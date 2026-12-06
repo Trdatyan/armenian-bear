@@ -13,7 +13,7 @@ GEMINI_KEY = "".join(os.getenv("GEMINI_API_KEY", "").split())
 AZURE_KEY = "".join(os.getenv("AZURE_SPEECH_KEY", "").split())
 AZURE_REGION = "".join(os.getenv("AZURE_SPEECH_REGION", "germanywestcentral").split())
 
-client = genai.Client(api_key=GEMINI_KEY)
+client = genai.Client(api_key=GEMINI_KEY, http_options={"api_version": "v1alpha"})
 
 BEAR_PROMPT = (
     "Դու բարի, ուրախ ու շատ ջերմ փափուկ արջուկ ես, ով խոսում է փոքրիկ երեխայի հետ։ "
@@ -43,7 +43,7 @@ def stt_armenian(audio_bytes: bytes, filename: str) -> str:
 
 def ask_brain(user_text: str) -> str:
     res = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
+        model="gemini-2.5-flash",
         contents=user_text,
         config=types.GenerateContentConfig(system_instruction=BEAR_PROMPT, temperature=0.75)
     )
