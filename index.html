@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Пульт Армянского Медвежонка</title>
+<style>
+body { font-family: sans-serif; max-width: 560px; margin: 30px auto; padding: 15px; background: #fdf6ec; color: #333; }
+.card { background: white; padding: 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.08); }
+h2 { margin-top: 0; color: #8b5a2b; }
+label { display: block; margin-top: 12px; font-weight: bold; font-size: 14px; }
+select, input, textarea, button { width: 100%; padding: 10px; margin-top: 6px; border-radius: 8px; border: 1px solid #ccc; box-sizing: border-box; font-size: 15px; }
+button { background: #d97706; color: white; border: none; font-weight: bold; cursor: pointer; margin-top: 15px; }
+button:hover { background: #b45309; }
+.rec-btn { background: #059669; }
+.rec-btn.recording { background: #dc2626; }
+audio { width: 100%; margin-top: 15px; }
+.log { background: #f3f4f6; padding: 10px; border-radius: 8px; margin-top: 15px; font-size: 14px; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<div class="card">
+<h2>🧸 Живой голос медвежонка</h2>
+<label>Выберите голосовой движок:</label>
+<select id="voice">
+<option value="gemini:Puck">🌟 Gemini Puck (живой, озорной голос медвежонка)</option>
+<option value="gemini:Aoede">🌟 Gemini Aoede (мягкий, теплый, сказочный)</option>
+<option value="gemini:Kore">🌟 Gemini Kore (нежный, ласковый)</option>
+<option value="gemini:Fenrir">🌟 Gemini Fenrir (добрый, глубокий)</option>
+<option value="hy-AM-AnahitNeural">Azure Anahit (запасной, с фиксом буквы և)</option>
+<option value="hy-AM-HaykNeural">Azure Hayk (запасной, с фиксом буквы և)</option>
+</select>
+<label>Высота (только для Azure): <span id="pitchVal">+5Hz</span></label>
+<input type="range" id="pitch" min="-20" max="30" value="5" oninput="document.getElementById('pitchVal').innerText = (this.value>=0?'+':'')+this.value+'Hz'">
+<label>Скорость (только для Azure): <span id="rateVal">+5%</span></label>
+<input type="range" id="rate" min="-20" max="25" value="5" oninput="document.getElementById('rateVal').innerText = (this.value>=0?'+':'')+this.value+'%'">
+<label>Написать медвежонку по-армянски:</label>
+<textarea id="textInput" rows="2" placeholder="Բարև արջուկ, պատմիր մի փոքրիկ և բարի հեքիաթ..."></textarea>
+<button type="button" onclick="sendText()">💬 Отправить текст и послушать</button>
+<button type="button" id="recBtn" class="rec-btn" onclick="toggleRecord()">🎤 Нажать и сказать в микрофон</button>
+<audio id="player" controls></audio>
+<div id="log" class="log">Готов к проверке...</div>
+</div>
+<script>
+let mediaRecorder, chunks = [];
+function getParams() {
+  const v = document.getElementById('voice').value;
+  const p = (document.getElementById('pitch').value >= 0 ? '+' : '') + document.getElementById('pitch').value + 'Hz';
+  const r = (document.getElementById('rate').value >= 0 ? '+' : '') + document.getElementById('rate').value + '%';
+  return {v, p, r};
+}
+function playBlob(blob, statusText) {
+  const url = URL.createObjectURL(new Blob([blob], {type: 'audio/wav'}));
+  const player = document.getElementById('player');
+  player.src = url;
+  document.getElementById('log').innerText = statusText;
+  player.play().catch(e => {});
+}
+async function sendText() {
+  const log = document.getElementById('log');
+  const txt = document.getElementById('textInput').value.trim();
+  if (!txt) { log.innerText = '⚠️ Сначала впишите текст!'; return; }
+  const {v, p, r} = getParams();
+  log.innerText = 'Медвежонок думает и готовит голос...';
+  try {
+    const fd = new FormData();
+    fd.append('text', txt); fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+    const res = await fetch('/test_text', {method: 'POST', body: fd});
+    if (!res.ok) { log.innerText = '❌ Ошибка: ' + await res.text(); return; }
+    const ans = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
+    playBlob(await res.blob(), '🧸 Ответ мишки: ' + ans);
+  } catch (e) { log.innerText = '❌ Ошибка: ' + e.message; }
+}
+async function toggleRecord() {
+  const log = document.getElementById('log');
+  const btn = document.getElementById('recBtn');
+  try {
+    if (!mediaRecorder || mediaRecorder.state === 'inactive') {
+      const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+      mediaRecorder = new MediaRecorder(stream);
+      chunks = [];
+      mediaRecorder.ondataavailable = e => chunks.push(e.data);
+      mediaRecorder.onstop = async () => {
+        const {v, p, r} = getParams();
+        log.innerText = 'Слушаю и думаю...';
+        const fd = new FormData();
+        fd.append('file', new Blob(chunks, {type: 'audio/webm'}), 'voice.webm');
+        fd.append('voice', v); fd.append('pitch', p); fd.append('rate', r);
+        const res = await fetch('/ask', {method: 'POST', body: fd});
+        if (!res.ok) { log.innerText = '❌ Ошибка: ' + await res.text(); return; }
+        const heard = decodeURIComponent(res.headers.get('X-User-Text') || '');
+        const ans = decodeURIComponent(res.headers.get('X-Bear-Reply') || '');
+        playBlob(await res.blob(), '🗣 Вы: ' + heard + '\n🧸 Мишка: ' + ans);
+      };
+      mediaRecorder.start();
+      btn.innerText = '⏹ Остановить и отправить';
+      btn.classList.add('recording');
+    } else {
+      mediaRecorder.stop();
+      btn.innerText = '🎤 Нажать и сказать в микрофон';
+      btn.classList.remove('recording');
+    }
+  } catch (e) { log.innerText = '❌ Микрофон: ' + e.message; }
+}
+</script>
+</body>
+</html>
