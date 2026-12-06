@@ -43,7 +43,7 @@ def stt_armenian(audio_bytes: bytes, filename: str) -> str:
 
 def ask_brain(user_text: str) -> str:
     res = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=user_text,
         config=types.GenerateContentConfig(system_instruction=BEAR_PROMPT, temperature=0.75)
     )
@@ -55,7 +55,7 @@ def tts_voice(text: str, engine: str, pitch: str, rate: str) -> bytes:
         vname = engine.split(":", 1)[1]
         prompt = f"Կարդա հետևյալ հայերեն տեքստը շատ բարի, ջերմ, կենդանի մանկական արջուկի ձայնով, ճիշտ հայկական առոգանությամբ (մի ավելացրու ուրիշ բառեր).\n\n{clean}"
         res = client.models.generate_content(
-            model="gemini-2.5-flash-preview-tts",
+            model="gemini-3.5-flash-lite",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_modalities=["AUDIO"],
